@@ -119,6 +119,7 @@ All routes live in `server/routes.ts` (61 routes). Auth column: 🔓 public, �
 | POST | NPS submit routes (~line 3044, 3102) | 🔑 | Submit NPS answers (event / apoiando) |
 | GET | `/api/users/me/certificates` | 🔑 | My certificates (presigned URLs, 900s) |
 | POST | `/api/certificates/generate` | 🔑 | NPS answers + Lambda → PDF cert; 201/400/409/502/503, see [[20-Backend/Certificates]] |
+| POST | `/api/admin/certificates/preview` | 🔑 admin | Preview certificate PDF for an event with the admin's own name; no DB writes; 200/400/403/404/409/500/502/503, see [[20-Backend/Certificates]] |
 
 Event format (presencial vs online, secret meeting URL, confirmation e-mails): [[20-Backend/Event-Modality]].
 
