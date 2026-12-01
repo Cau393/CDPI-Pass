@@ -161,10 +161,11 @@ async function createOrder(opts: {
   status: "paid" | "pending" | "cancelled";
   qrCodeUsed: boolean;
   placedAsGuest?: boolean;
+  paymentMethod?: "free" | "courtesy";
 }) {
   await pool.query(
     `INSERT INTO orders (id, user_id, event_id, cpf, status, payment_method, amount, qr_code_used, placed_as_guest)
-     VALUES ($1,$2,$3,$4,$5,'free','0.00',$6,$7)`,
+     VALUES ($1,$2,$3,$4,$5,$8,'0.00',$6,$7)`,
     [
       randomUUID(),
       opts.userId,
@@ -173,6 +174,7 @@ async function createOrder(opts: {
       opts.status,
       opts.qrCodeUsed,
       opts.placedAsGuest ?? false,
+      opts.paymentMethod ?? "free",
     ],
   );
 }
@@ -236,6 +238,22 @@ describe.skipIf(!enabled)("certificate eligibility for online events (real route
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  it("courtesy registration on a past online event, no check-in: listed and generate returns 201", async () => {
+    const eventId = await createEvent({ modality: "online", date: new Date(Date.now() - 2 * DAY) });
+    const user = await createUser();
+    await createOrder({ userId: user.id, eventId, status: "paid", qrCodeUsed: false, paymentMethod: "courtesy" });
+
+    expect(await listedEventIds(user.token)).toContain(eventId);
+
+    const gen = await api("POST", "/api/certificates/generate", {
+      token: user.token,
+      body: generateBody(eventId, user.email),
+    });
+    expect(gen.status).toBe(201);
+  });
+
+  // Free event + free registration (payment_method 'free', amount 0.00, status 'paid'), the shape
+  // every online event in prod had as of 2026-12-01.
   it("a: online event 2 days ago, paid, no check-in: listed and generate returns 201", async () => {
     const eventId = await createEvent({ modality: "online", date: new Date(Date.now() - 2 * DAY) });
     const user = await createUser();
