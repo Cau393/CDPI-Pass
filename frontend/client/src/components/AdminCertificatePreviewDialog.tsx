@@ -31,16 +31,21 @@ const formatEventDate = (date: string) =>
     minute: "2-digit",
   });
 
-/** apiRequest throws `${status}: ${body}`; surface the server's message/detail when the body is JSON. */
+const GENERIC_ERROR = "Não foi possível gerar a prévia. Tente novamente em instantes.";
+
+/**
+ * apiRequest throws `${status}: ${body}`. Show the server's message/detail when the body is JSON;
+ * anything else (e.g. an HTML 502/504 page from a proxy) becomes a generic message.
+ */
 function errorText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   const idx = raw.indexOf(": ");
-  const body = idx >= 0 ? raw.slice(idx + 2) : raw;
+  const body = (idx >= 0 ? raw.slice(idx + 2) : raw).trim();
   try {
     const parsed = JSON.parse(body) as { message?: string; detail?: string };
-    return parsed.message ?? parsed.detail ?? body;
+    return parsed.message ?? parsed.detail ?? GENERIC_ERROR;
   } catch {
-    return body;
+    return GENERIC_ERROR;
   }
 }
 
@@ -53,14 +58,19 @@ export function AdminCertificatePreviewDialog() {
     queryKey: ["/api/admin/events"],
     queryFn: async () => (await apiRequest("GET", "/api/admin/events")).json(),
     enabled: open,
+    // A template uploaded moments ago must show up: the global default is staleTime Infinity.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
+  // "Now" is taken each time the dialog opens, not once per `events` change.
+  const openedAt = useMemo(() => (open ? Date.now() : 0), [open]);
   const upcoming = useMemo(() => {
-    const now = Date.now();
+    const now = openedAt;
     return events
       .filter((e) => new Date(e.date).getTime() > now)
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [events]);
+  }, [events, openedAt]);
 
   const preview = useMutation({
     mutationFn: async (id: string) => {
@@ -75,6 +85,7 @@ export function AdminCertificatePreviewDialog() {
   };
 
   const handleOpenChange = (next: boolean) => {
+    if (!next && preview.isPending) return; // keep the dialog while the PDF is being generated
     setOpen(next);
     if (!next) {
       setEventId("");
@@ -92,7 +103,7 @@ export function AdminCertificatePreviewDialog() {
           <DialogHeader>
             <DialogTitle>Visualizar Certificado</DialogTitle>
             <DialogDescription>
-              Gera uma pré-via do certificado de um evento futuro com o nome da sua conta. Nada é
+              Gera uma prévia do certificado de um evento futuro com o nome da sua conta. Nada é
               salvo.
             </DialogDescription>
           </DialogHeader>
@@ -106,7 +117,7 @@ export function AdminCertificatePreviewDialog() {
           ) : upcoming.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhum evento futuro encontrado.</p>
           ) : (
-            <RadioGroup value={eventId} onValueChange={pickEvent} disabled={preview.isPending}>
+            <RadioGroup aria-label="Eventos futuros" className="max-h-64 overflow-y-auto pr-1" value={eventId} onValueChange={pickEvent} disabled={preview.isPending}>
               {upcoming.map((e) => {
                 const hasTemplate = Boolean(e.certificateTemplateUrl?.trim());
                 return (
@@ -131,7 +142,7 @@ export function AdminCertificatePreviewDialog() {
               onClick={() => preview.mutate(eventId)}
               disabled={!eventId || preview.isPending}
             >
-              Gerar pré-via
+              Gerar prévia
             </Button>
             {preview.isPending && (
               <p className="text-sm text-muted-foreground">Gerando… pode levar até 40 segundos</p>

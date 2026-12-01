@@ -58,8 +58,9 @@ vi.mock("../../services/certificateLambdaService", async () => {
   return { ...actual, invokeGenerateCertificatePdf: (...a: unknown[]) => invokeMock(...a) };
 });
 
+const presignMock = vi.fn(async (u: string): Promise<string | null> => `${u}?signed=1`);
 vi.mock("../../utils/presignedUrl", () => ({
-  toPresignedUrl: vi.fn(async (u: string) => `${u}?signed=1`),
+  toPresignedUrl: (u: string) => presignMock(u),
 }));
 
 let server: Server;
@@ -135,6 +136,7 @@ describe.skipIf(!enabled)("admin certificate preview (real route + real DB)", ()
 
   beforeEach(() => {
     invokeMock.mockReset();
+    presignMock.mockImplementation(async (u: string) => `${u}?signed=1`);
   });
 
   afterAll(async () => {
@@ -231,5 +233,43 @@ describe.skipIf(!enabled)("admin certificate preview (real route + real DB)", ()
     const res = await post(PREVIEW, admin.token, { eventId });
     expect(res.status).toBe(503);
     expect(res.body.error).toBe("PDF generation failed");
+  });
+
+  it("is not blocked by another user's certificate for the same event", async () => {
+    const admin = await createUser({ isAdmin: true });
+    const other = await createUser({ isAdmin: false });
+    const eventId = await createEvent("https://s3.test/t.docx");
+    await pool.query(
+      `INSERT INTO certificates (user_id, event_id, certificate_url, full_name) VALUES ($1,$2,'https://s3.test/other.pdf','Outra Pessoa')`,
+      [other.id, eventId],
+    );
+    invokeMock.mockResolvedValue("https://s3.test/certificates/y.pdf");
+    const res = await post(PREVIEW, admin.token, { eventId });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 500 when AWS_S3_BUCKET_NAME is missing", async () => {
+    const admin = await createUser({ isAdmin: true });
+    const eventId = await createEvent("https://s3.test/t.docx");
+    const saved = process.env.AWS_S3_BUCKET_NAME;
+    delete process.env.AWS_S3_BUCKET_NAME;
+    try {
+      const res = await post(PREVIEW, admin.token, { eventId });
+      expect(res.status).toBe(500);
+      expect(invokeMock).not.toHaveBeenCalled();
+    } finally {
+      process.env.AWS_S3_BUCKET_NAME = saved;
+    }
+  });
+
+  it("returns 502 instead of the raw private URL when signing fails", async () => {
+    const admin = await createUser({ isAdmin: true });
+    const eventId = await createEvent("https://s3.test/t.docx");
+    invokeMock.mockResolvedValue("https://s3.test/certificates/z.pdf");
+    presignMock.mockResolvedValue(null);
+    const res = await post(PREVIEW, admin.token, { eventId });
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ message: "Falha ao assinar o link do certificado" });
   });
 });

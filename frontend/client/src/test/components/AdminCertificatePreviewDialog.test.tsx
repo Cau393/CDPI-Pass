@@ -86,7 +86,7 @@ describe("AdminCertificatePreviewDialog", () => {
       return json(EVENTS);
     });
     await user.click(await screen.findByRole("radio", { name: /Evento Próximo/ }));
-    await user.click(screen.getByRole("button", { name: /Gerar pré-via/i }));
+    await user.click(screen.getByRole("button", { name: /Gerar prévia/i }));
 
     const link = await screen.findByRole("link", { name: /Abrir certificado/i });
     expect(link).toHaveAttribute("href", "https://s3.test/c.pdf?sig=1");
@@ -102,7 +102,7 @@ describe("AdminCertificatePreviewDialog", () => {
       return json(EVENTS);
     });
     await user.click(await screen.findByRole("radio", { name: /Evento Próximo/ }));
-    await user.click(screen.getByRole("button", { name: /Gerar pré-via/i }));
+    await user.click(screen.getByRole("button", { name: /Gerar prévia/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/já tem um certificado emitido/i);
   });
 
@@ -113,7 +113,7 @@ describe("AdminCertificatePreviewDialog", () => {
       method === "POST" ? new Promise<Response>((r) => (resolvePost = r)) : Promise.resolve(json(EVENTS)),
     );
     await user.click(await screen.findByRole("radio", { name: /Evento Próximo/ }));
-    await user.click(screen.getByRole("button", { name: /Gerar pré-via/i }));
+    await user.click(screen.getByRole("button", { name: /Gerar prévia/i }));
     expect(await screen.findByText(/Gerando… pode levar até 40 segundos/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Evento Tardio/ })).toBeDisabled();
 
@@ -121,5 +121,36 @@ describe("AdminCertificatePreviewDialog", () => {
     await screen.findByRole("link", { name: /Abrir certificado/i });
     await user.click(screen.getByRole("radio", { name: /Evento Tardio/ }));
     await waitFor(() => expect(screen.queryByRole("link", { name: /Abrir certificado/i })).not.toBeInTheDocument());
+  });
+
+  it("does not close while the preview is being generated", async () => {
+    const user = await openDialog();
+    apiRequest.mockImplementation((method: string) =>
+      method === "POST" ? new Promise<Response>(() => {}) : Promise.resolve(json(EVENTS)),
+    );
+    await user.click(await screen.findByRole("radio", { name: /Evento Próximo/ }));
+    await user.click(screen.getByRole("button", { name: /Gerar prévia/i }));
+    await screen.findByText(/Gerando…/);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText(/Gerando…/)).toBeInTheDocument();
+  });
+
+  it("shows a generic message when the error body is not JSON (proxy HTML page)", async () => {
+    const user = await openDialog();
+    apiRequest.mockImplementation(async (method: string) => {
+      if (method === "POST") throw new Error("502: <html><body>Bad Gateway</body></html>");
+      return json(EVENTS);
+    });
+    await user.click(await screen.findByRole("radio", { name: /Evento Próximo/ }));
+    await user.click(screen.getByRole("button", { name: /Gerar prévia/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Não foi possível gerar a prévia. Tente novamente em instantes.");
+    expect(alert).not.toHaveTextContent(/html/i);
+  });
+
+  it("names the event radio group", async () => {
+    await openDialog();
+    expect(await screen.findByRole("radiogroup", { name: "Eventos futuros" })).toBeInTheDocument();
   });
 });

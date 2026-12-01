@@ -4477,14 +4477,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (existing) {
         return res.status(409).json({
           message:
-            "Você já tem um certificado emitido para este evento. A pré-via sobrescreveria o PDF real, então foi bloqueada.",
+            "Você já tem um certificado emitido para este evento. A prévia sobrescreveria o PDF real, então foi bloqueada.",
         });
       }
 
       const nomeCompleto = (req.user.name as string | null | undefined)?.trim();
       if (!nomeCompleto) {
         return res.status(400).json({
-          message: "Preencha seu nome no perfil para gerar a pré-via do certificado.",
+          message: "Preencha seu nome no perfil para gerar a prévia do certificado.",
         });
       }
 
@@ -4503,12 +4503,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(mapped.status).json(mapped.body);
       }
 
-      return res.status(200).json({
-        certificateUrl: (await toPresignedUrl(certificateUrl)) ?? certificateUrl,
-      });
+      // Never fall back to the raw URL: the S3 object is private.
+      const signedUrl = await toPresignedUrl(certificateUrl);
+      if (!signedUrl) {
+        return res.status(502).json({ message: "Falha ao assinar o link do certificado" });
+      }
+      return res.status(200).json({ certificateUrl: signedUrl });
     } catch (error) {
       console.error("POST /api/admin/certificates/preview:", error);
-      return res.status(500).json({ message: "Erro ao gerar pré-via do certificado" });
+      return res.status(500).json({ message: "Erro ao gerar prévia do certificado" });
     }
   });
 
