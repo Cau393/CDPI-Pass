@@ -115,3 +115,31 @@ export async function invokeGenerateCertificatePdf(
     }
   }
 }
+
+/**
+ * Maps an error thrown by `invokeGenerateCertificatePdf` to the HTTP response the certificate
+ * routes send: IAM invoke denied -> 503, missing Lambda config -> 500, anything else -> 502.
+ */
+export function certificateLambdaErrorResponse(err: unknown): {
+  status: number;
+  body: Record<string, string>;
+} {
+  const msg = err instanceof Error ? err.message : String(err);
+  const errName =
+    err && typeof err === "object" && "name" in err ? String((err as { name: string }).name) : "";
+  const isIamInvokeDenied =
+    errName === "AccessDeniedException" ||
+    /not authorized to perform:\s*lambda:InvokeFunction/i.test(msg);
+  if (isIamInvokeDenied) {
+    return {
+      status: 503,
+      body: {
+        error: "PDF generation failed",
+        detail:
+          "Permissão AWS ausente: a identidade IAM das credenciais deste servidor (ex.: usuário da variável AWS_ACCESS_KEY_ID) precisa da ação lambda:InvokeFunction no recurso configurado em AWS_LAMBDA_ARN. No IAM, anexe uma política que permita invoke nessa função.",
+      },
+    };
+  }
+  const isConfig = /AWS_LAMBDA_ARN|not configured/i.test(msg);
+  return { status: isConfig ? 500 : 502, body: { error: "PDF generation failed", detail: msg } };
+}
