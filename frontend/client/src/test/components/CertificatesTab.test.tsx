@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const apiRequest = vi.fn();
 vi.mock("@/lib/queryClient", async (importActual) => {
@@ -9,6 +10,9 @@ vi.mock("@/lib/queryClient", async (importActual) => {
     apiRequest: (...a: Parameters<typeof actual.apiRequest>) => apiRequest(...a),
   };
 });
+
+const authState: { user: { isAdmin: boolean } | undefined } = { user: { isAdmin: false } };
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => authState }));
 
 import { CertificatesTab } from "../../components/CertificatesTab";
 
@@ -61,5 +65,25 @@ describe("CertificatesTab — download link", () => {
       "rel",
       "noopener noreferrer",
     );
+  });
+});
+
+describe("CertificatesTab — admin preview button", () => {
+  it("hides Visualizar Certificado from non-admins", async () => {
+    authState.user = { isAdmin: false };
+    render(<CertificatesTab />);
+    await screen.findByRole("link", { name: /Baixar certificado/i });
+    expect(screen.queryByRole("button", { name: /Visualizar Certificado/i })).not.toBeInTheDocument();
+  });
+
+  it("shows Visualizar Certificado to admins", async () => {
+    authState.user = { isAdmin: true };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CertificatesTab />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: /Visualizar Certificado/i })).toBeInTheDocument();
+    authState.user = { isAdmin: false };
   });
 });

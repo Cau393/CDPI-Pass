@@ -121,3 +121,15 @@ Runs against the live stack from the EC2 box (or a tunnel to `127.0.0.1:5003`) w
 7. **Cleanup**: delete rows in `certificates`, `nps_cdpi_*_responses`, `orders`, the two `users`, the `events` row; `aws s3 rm` both objects (`certificate-templates/<eventId>/` and `certificates/event_<eventId>/`). Re-verify baseline counts (2026-09-04: 543 users / 16 admins / 8 events / 578 orders / 0 certificates).
 
 Never run this against an active event or a real user, and never leave the fixture event active (it would appear on the public home page).
+
+## Admin preview
+
+Admins can render the real certificate PDF for an upcoming event (to check the uploaded `.docx` template) before anyone is eligible.
+
+- **Route**: `POST /api/admin/certificates/preview`, body `{ eventId: uuid }`, returns `200 { certificateUrl }` (presigned, 900 s). Lambda failures use the same mapping as the generate route (`certificateLambdaErrorResponse` in `certificateLambdaService.ts`: 503 IAM denied, 500 config, 502 other).
+- **Rules**: admin only (403); bad body 400; unknown event 404; event without template 400 "Evento sem template de certificado"; `AWS_S3_BUCKET_NAME` missing 500; blank admin `users.name` 400 (asks to fill the name on the profile). The PDF carries the admin's own account name.
+- **No writes**: no `certificates` row, no NPS answers, no `users.name/phone` update. The integration test asserts the table counts and the user row are unchanged.
+- **409 overwrite guard**: the Lambda writes `certificates/event_<eventId>/user_<userId>_certificado.pdf`, one key per user+event. If the admin already has a `certificates` row for the event, a preview would overwrite their real PDF, so the route answers 409 and does not call the Lambda.
+- **UI path**: profile, tab Certificados, "Visualizar Certificado" (admins only, `AdminCertificatePreviewDialog`). The dialog lists future events (ascending, pt-BR, America/Sao_Paulo; events without template disabled), "Gerar prévia" posts the event, then an "Abrir certificado" link (`target=_blank`) appears. Cold start can take ~37 s, so the UI says "pode levar até 40 segundos"; `apiRequest` has no client timeout.
+- **Tests**: `server/test/integration/certificatePreview.integration.test.ts`, `server/test/certificateLambdaErrorResponse.test.ts`, `client/src/test/components/AdminCertificatePreviewDialog.test.tsx`.
+- **Known limitation**: the Lambda writes the preview to the same key as a real certificate (`certificates/event_<eventId>/user_<userId>_certificado.pdf`). If an admin who is also an attendee submits the real NPS form while a preview is still running (up to ~45 s), the preview can overwrite the real PDF. The 409 guard only covers an already-issued certificate. A full fix needs a Lambda-side preview key.

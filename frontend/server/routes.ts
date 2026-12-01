@@ -103,7 +103,7 @@ import { emailService } from "./services/emailService";
 import { asaasService } from "./services/asaasService";
 import { qrCodeService } from "./services/qrCodeService";
 import { s3Service } from "./services/s3Service";
-import { invokeGenerateCertificatePdf } from "./services/certificateLambdaService";
+import { invokeGenerateCertificatePdf, certificateLambdaErrorResponse } from "./services/certificateLambdaService";
 import {
   authenticateToken,
   authenticateTokenOrGuest,
@@ -4356,26 +4356,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       } catch (lambdaErr: unknown) {
         console.error("Certificate Lambda:", lambdaErr);
-        const msg = lambdaErr instanceof Error ? lambdaErr.message : String(lambdaErr);
-        const errName =
-          lambdaErr && typeof lambdaErr === "object" && lambdaErr !== null && "name" in lambdaErr
-            ? String((lambdaErr as { name: string }).name)
-            : "";
-        const isIamInvokeDenied =
-          errName === "AccessDeniedException" ||
-          /not authorized to perform:\s*lambda:InvokeFunction/i.test(msg);
-        if (isIamInvokeDenied) {
-          return res.status(503).json({
-            error: "PDF generation failed",
-            detail:
-              "Permissão AWS ausente: a identidade IAM das credenciais deste servidor (ex.: usuário da variável AWS_ACCESS_KEY_ID) precisa da ação lambda:InvokeFunction no recurso configurado em AWS_LAMBDA_ARN. No IAM, anexe uma política que permita invoke nessa função.",
-          });
-        }
-        const isConfig = /AWS_LAMBDA_ARN|not configured/i.test(msg);
-        return res.status(isConfig ? 500 : 502).json({
-          error: "PDF generation failed",
-          detail: msg,
-        });
+        const mapped = certificateLambdaErrorResponse(lambdaErr);
+        return res.status(mapped.status).json(mapped.body);
       }
 
       try {
@@ -4451,6 +4433,85 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       console.error("POST /api/certificates/generate:", error);
       return res.status(500).json({ message: "Erro ao gerar certificado" });
+    }
+  });
+
+  /**
+   * Admin-only preview of the certificate PDF for any event (typically an upcoming one), rendered
+   * with the admin's own account name. Writes NOTHING to the database. The Lambda's output key is
+   * per user+event, so a preview would overwrite a real certificate: refused with 409 when the
+   * admin already holds one for the event.
+   */
+  const previewCertificateBodySchema = z.object({ eventId: z.string().uuid() });
+  app.post("/api/admin/certificates/preview", authenticateToken, async (req: any, res) => {
+    if (!req.user.isAdmin) {
+      return res.status(403).json({ message: "Acesso negado. Apenas administradores." });
+    }
+    const parsed = previewCertificateBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: "Dados inválidos", issues: parsed.error.flatten() });
+    }
+    const { eventId } = parsed.data;
+    const userId = req.user.id as string;
+
+    try {
+      const [eventRow] = await db.select().from(events).where(eq(events.id, eventId)).limit(1);
+      if (!eventRow) {
+        return res.status(404).json({ message: "Evento não encontrado" });
+      }
+      const templateUrl = eventRow.certificateTemplateUrl?.trim();
+      if (!templateUrl) {
+        return res.status(400).json({ message: "Evento sem template de certificado" });
+      }
+      const outputBucket = process.env.AWS_S3_BUCKET_NAME?.trim();
+      if (!outputBucket) {
+        console.error("POST /api/admin/certificates/preview: AWS_S3_BUCKET_NAME is missing");
+        return res.status(500).json({ message: "Configuração de armazenamento ausente" });
+      }
+
+      const [existing] = await db
+        .select({ id: certificates.id })
+        .from(certificates)
+        .where(and(eq(certificates.userId, userId), eq(certificates.eventId, eventId)))
+        .limit(1);
+      if (existing) {
+        return res.status(409).json({
+          message:
+            "Você já tem um certificado emitido para este evento. A prévia sobrescreveria o PDF real, então foi bloqueada.",
+        });
+      }
+
+      const nomeCompleto = (req.user.name as string | null | undefined)?.trim();
+      if (!nomeCompleto) {
+        return res.status(400).json({
+          message: "Preencha seu nome no perfil para gerar a prévia do certificado.",
+        });
+      }
+
+      let certificateUrl: string;
+      try {
+        certificateUrl = await invokeGenerateCertificatePdf({
+          templateS3Url: templateUrl,
+          nomeCompleto,
+          userId,
+          eventId,
+          outputBucket,
+        });
+      } catch (lambdaErr: unknown) {
+        console.error("Certificate preview Lambda:", lambdaErr);
+        const mapped = certificateLambdaErrorResponse(lambdaErr);
+        return res.status(mapped.status).json(mapped.body);
+      }
+
+      // Never fall back to the raw URL: the S3 object is private.
+      const signedUrl = await toPresignedUrl(certificateUrl);
+      if (!signedUrl) {
+        return res.status(502).json({ message: "Falha ao assinar o link do certificado" });
+      }
+      return res.status(200).json({ certificateUrl: signedUrl });
+    } catch (error) {
+      console.error("POST /api/admin/certificates/preview:", error);
+      return res.status(500).json({ message: "Erro ao gerar prévia do certificado" });
     }
   });
 

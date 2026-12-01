@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { AdminCertificatePreviewDialog } from "@/components/AdminCertificatePreviewDialog";
+import { useAuth } from "@/hooks/useAuth";
 import { NpsCertificateModal } from "@/components/nps/NpsCertificateModal";
 
 export interface CertificateEligibility {
@@ -20,6 +22,7 @@ interface PaginationMeta {
 }
 
 export function CertificatesTab() {
+  const { user } = useAuth();
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<CertificateEligibility[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
@@ -67,6 +70,11 @@ export function CertificatesTab() {
 
   return (
     <>
+      {user?.isAdmin && (
+        <div className="mb-4">
+          <AdminCertificatePreviewDialog />
+        </div>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Certificados</CardTitle>
