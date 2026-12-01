@@ -56,7 +56,9 @@ Note on 3: the 409 "Tipo de NPS" branch only fires when the body *matches a sche
 - the order was checked in (`qr_code_used = true`), the only path for **presencial** events; or
 - the event is **online** (`events.modality = 'online'`; NULL counts as not online), the order has `status = 'paid'` (paid, free and courtesy orders are all stored as `paid`), and `events.date < onlineCutoff`. `onlineCutoff = startOfBrazilDay(new Date())` (`utils/eventDateTime.ts`, 00:00 UTC-3 of today), computed per request, so the certificate opens at 00:00 America/Sao_Paulo of the day after `events.date`. Online orders never get a QR code, so they can never be checked in; before this rule a gate on `qr_code_used` alone silently excluded every online event.
 
-`GET /api/users/me/certificates` applies the same condition (orders × events with a template), left-joined to `certificates` for the existing URL. Paginated, 15 per page. Tests: `server/test/integration/certificatesOnline.integration.test.ts`.
+`GET /api/users/me/certificates` applies the same condition (orders × events with a template), left-joined to `certificates` for the existing URL. Paginated, 15 per page. The online rule is keyed to the event **start** day: there is no end-time column, so an online event that starts late and runs past midnight becomes available at 00:00 BRT while it may still be live.
+
+Tests: `server/test/integration/certificatesOnline.integration.test.ts`.
 
 ## Lambda contract and cold start
 

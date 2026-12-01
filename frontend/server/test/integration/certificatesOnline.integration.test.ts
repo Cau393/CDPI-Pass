@@ -13,6 +13,7 @@ import type { Server } from "http";
 import jwt from "jsonwebtoken";
 import { Pool } from "pg";
 import { randomUUID, randomInt } from "crypto";
+import { startOfBrazilDay } from "../../utils/eventDateTime";
 
 const VERIFY_URL = process.env.VERIFY_DATABASE_URL;
 const enabled = Boolean(VERIFY_URL);
@@ -129,7 +130,9 @@ async function createEvent(opts: {
       id,
       `[TEST] Cert ${opts.modality} ${id.slice(0, 8)}`,
       "<p>Evento de teste</p>",
-      opts.date,
+      // events.date is timestamp without tz and the app stores UTC wall time; an ISO
+      // string keeps that independent of the machine TZ (node-pg would use local time).
+      opts.date.toISOString(),
       opts.modality === "online" ? "Zoom" : "Sao Paulo",
       opts.modality,
       opts.modality === "online" ? "https://meet.example.test/room" : null,
@@ -140,13 +143,13 @@ async function createEvent(opts: {
   return id;
 }
 
-async function createUser(): Promise<{ id: string; token: string; email: string }> {
+async function createUser(emailVerified = true): Promise<{ id: string; token: string; email: string }> {
   const id = randomUUID();
   const email = `cert-${id}@example.test`;
   await pool.query(
     `INSERT INTO users (id, email, email_verified, password, name, cpf, phone, birth_date, address, occupation, partner_company, area_of_activity, is_admin)
-     VALUES ($1,$2,true,'x',$3,$4,'5511988888888',$5,'Rua de teste, 123','Nao aplicavel','Nao aplicavel','Nao aplicavel',false)`,
-    [id, email, "Participante Cert", makeCpf(), new Date("1990-01-01")],
+     VALUES ($1,$2,$6,'x',$3,$4,'5511988888888',$5,'Rua de teste, 123','Nao aplicavel','Nao aplicavel','Nao aplicavel',false)`,
+    [id, email, "Participante Cert", makeCpf(), new Date("1990-01-01"), emailVerified],
   );
   createdUserIds.push(id);
   return { id, token: jwt.sign({ userId: id }, JWT_SECRET), email };
@@ -155,13 +158,22 @@ async function createUser(): Promise<{ id: string; token: string; email: string 
 async function createOrder(opts: {
   userId: string;
   eventId: string;
-  status: "paid" | "pending";
+  status: "paid" | "pending" | "cancelled";
   qrCodeUsed: boolean;
+  placedAsGuest?: boolean;
 }) {
   await pool.query(
-    `INSERT INTO orders (id, user_id, event_id, cpf, status, payment_method, amount, qr_code_used)
-     VALUES ($1,$2,$3,$4,$5,'free','0.00',$6)`,
-    [randomUUID(), opts.userId, opts.eventId, makeCpf(), opts.status, opts.qrCodeUsed],
+    `INSERT INTO orders (id, user_id, event_id, cpf, status, payment_method, amount, qr_code_used, placed_as_guest)
+     VALUES ($1,$2,$3,$4,$5,'free','0.00',$6,$7)`,
+    [
+      randomUUID(),
+      opts.userId,
+      opts.eventId,
+      makeCpf(),
+      opts.status,
+      opts.qrCodeUsed,
+      opts.placedAsGuest ?? false,
+    ],
   );
 }
 
@@ -192,6 +204,7 @@ const DAY = 86_400_000;
 async function listedEventIds(token: string): Promise<string[]> {
   const res = await api("GET", "/api/users/me/certificates", { token });
   expect(res.status).toBe(200);
+  expect(res.body.pagination.total).toBe(res.body.data.length);
   return res.body.data.map((r: { eventId: string }) => r.eventId);
 }
 
@@ -283,5 +296,87 @@ describe.skipIf(!enabled)("certificate eligibility for online events (real route
     await createOrder({ userId: user.id, eventId, status: "paid", qrCodeUsed: true });
 
     expect(await listedEventIds(user.token)).toContain(eventId);
+    const gen = await api("POST", "/api/certificates/generate", {
+      token: user.token,
+      body: generateBody(eventId, user.email),
+    });
+    expect(gen.status).toBe(201);
+  });
+
+  it("cancelled order on a past online event: not listed, generate 400", async () => {
+    const eventId = await createEvent({ modality: "online", date: new Date(Date.now() - 2 * DAY) });
+    const user = await createUser();
+    await createOrder({ userId: user.id, eventId, status: "cancelled", qrCodeUsed: false });
+
+    expect(await listedEventIds(user.token)).not.toContain(eventId);
+    const gen = await api("POST", "/api/certificates/generate", {
+      token: user.token,
+      body: generateBody(eventId, user.email),
+    });
+    expect(gen.status).toBe(400);
+  });
+
+  it("guest order, e-mail not verified: not listed, generate 400", async () => {
+    const eventId = await createEvent({ modality: "online", date: new Date(Date.now() - 2 * DAY) });
+    const user = await createUser(false);
+    await createOrder({ userId: user.id, eventId, status: "paid", qrCodeUsed: false, placedAsGuest: true });
+
+    expect(await listedEventIds(user.token)).not.toContain(eventId);
+    const gen = await api("POST", "/api/certificates/generate", {
+      token: user.token,
+      body: generateBody(eventId, user.email),
+    });
+    expect(gen.status).toBe(400);
+  });
+
+  it("guest order, e-mail verified: listed, generate 201", async () => {
+    const eventId = await createEvent({ modality: "online", date: new Date(Date.now() - 2 * DAY) });
+    const user = await createUser(true);
+    await createOrder({ userId: user.id, eventId, status: "paid", qrCodeUsed: false, placedAsGuest: true });
+
+    expect(await listedEventIds(user.token)).toContain(eventId);
+    const gen = await api("POST", "/api/certificates/generate", {
+      token: user.token,
+      body: generateBody(eventId, user.email),
+    });
+    expect(gen.status).toBe(201);
+  });
+
+  describe("cutoff boundary (00:00 America/Sao_Paulo today)", () => {
+    // Event dates are built from the cutoff; if midnight passes mid-test, retry once.
+    async function checkBoundary(offsetMs: number, eligible: boolean) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const before = startOfBrazilDay(new Date());
+        const eventId = await createEvent({
+          modality: "online",
+          date: new Date(before.getTime() + offsetMs),
+        });
+        const user = await createUser();
+        await createOrder({ userId: user.id, eventId, status: "paid", qrCodeUsed: false });
+
+        const listed = (await listedEventIds(user.token)).includes(eventId);
+        const gen = await api("POST", "/api/certificates/generate", {
+          token: user.token,
+          body: generateBody(eventId, user.email),
+        });
+        const after = startOfBrazilDay(new Date());
+        if (before.getTime() !== after.getTime()) continue;
+
+        expect(listed).toBe(eligible);
+        expect(gen.status).toBe(eligible ? 201 : 400);
+        return;
+      }
+      throw new Error("Brazil midnight passed during both attempts");
+    }
+
+    it("cutoff - 1 ms: listed, generate 201", () => checkBoundary(-1, true));
+    it("exactly the cutoff: not listed, generate 400", () => checkBoundary(0, false));
+    it("yesterday 23:59 BRT: listed", () => checkBoundary(-60_000, true));
+    it("earlier today (cutoff + 1 h): not listed", async (ctx) => {
+      if (Date.now() < startOfBrazilDay(new Date()).getTime() + 3600_000 + 60_000) {
+        ctx.skip(); // before 01:00 BRT the +1 h instant is still in the future
+      }
+      await checkBoundary(3600_000, false);
+    });
   });
 });

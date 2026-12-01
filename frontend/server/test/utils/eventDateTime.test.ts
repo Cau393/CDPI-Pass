@@ -19,4 +19,16 @@ describe("startOfBrazilDay", () => {
       "2026-12-01T03:00:00.000Z",
     );
   });
+
+  it("rolls over month and year", () => {
+    expect(startOfBrazilDay(new Date("2027-01-01T02:00:00Z")).toISOString()).toBe(
+      "2026-12-31T03:00:00.000Z",
+    );
+  });
+
+  it("one millisecond after the boundary stays on the same Brazil day", () => {
+    expect(startOfBrazilDay(new Date("2026-12-01T03:00:00.001Z")).toISOString()).toBe(
+      "2026-12-01T03:00:00.000Z",
+    );
+  });
 });
