@@ -15,6 +15,8 @@ import {
 } from '../utils/onlineEventEmailTemplate';
 import { buildCalendarInviteAttachment } from '../utils/calendarInvite';
 import { escapeHtml } from '../utils/escapeHtml';
+import { courtesyMessageHtmlToPlainText } from '../utils/htmlToPlainText';
+import { buildCommunicateEmail } from '../utils/communicateEmail';
 import { APP_BASE_URL } from '../utils/myTicketsUrl';
 import { signPasswordResetToken } from '../middleware/auth';
 import type { User } from '@shared/schema';
@@ -29,18 +31,6 @@ if (process.env.SENDGRID_API_KEY) {
 }
 
 const FROM_EMAIL = process.env.SENDGRID_FROM_EMAIL || "relacionamento.mkt@cdpipharma.com.br";
-
-/** Rough HTML to plain text for multipart/alternative body (no external deps). */
-function courtesyMessageHtmlToPlainText(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<\/li>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
 
 /** Outer HTML shell for courtesy transactional mail: invite (mass-send) vs pending-redemption reminder. */
 export type CourtesyMassEmailLayout = "courtesy_invite" | "courtesy_reminder";
@@ -418,54 +408,7 @@ ${EMAIL_CONTACT_LINE}
     renderedSubject: string | null | undefined,
     attachments?: EmailAttachment[],
   ): Promise<boolean> {
-    const subject =
-      renderedSubject != null && String(renderedSubject).trim() !== ""
-        ? String(renderedSubject).trim()
-        : "Comunicado — CDPI Pass";
-    const messageInner =
-      messageBoxHtml.trim() !== "" ? messageBoxHtml : "<p></p>";
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>${subject}</title>
-        <style>
-          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; }
-          .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-          .header { background: #0F4C75; color: white; padding: 20px; text-align: center; }
-          .content { padding: 20px; background: #f9f9f9; text-align: center; }
-          .message-box { text-align: left; margin: 20px 0; }
-          .footer { text-align: center; color: #666; font-size: 12px; margin-top: 20px; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <h1>Comunicado</h1>
-            <h2>CDPI Pass</h2>
-          </div>
-          <div class="content">
-            <div class="message-box">
-              ${messageInner}
-            </div>
-          </div>
-          <div class="footer">
-            <p>Atenciosamente,<br>Equipe CDPI Pass</p>
-            ${EMAIL_CONTACT_FOOTER_HTML}
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-    const text = `
-${courtesyMessageHtmlToPlainText(messageInner)}
-
-Atenciosamente,
-Equipe CDPI Pass
-
-${EMAIL_CONTACT_LINE}
-`.trim();
+    const { subject, html, text } = buildCommunicateEmail(messageBoxHtml, renderedSubject);
     return this.sendEmail(email, subject, html, text, attachments);
   }
 

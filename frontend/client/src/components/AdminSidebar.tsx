@@ -135,8 +135,8 @@ export default function AdminSidebar() {
               href="/admin/comunicado/envio-em-massa"
               matchPrefix="/admin/comunicado/envio-em-massa"
               icon={Megaphone}
-              label="Envio Comunicado"
-              tooltip="Envio em massa de comunicados"
+              label="Comunicado"
+              tooltip="Escrever, visualizar e enviar comunicados"
             />
             <NavItem
               href="/admin/templates"

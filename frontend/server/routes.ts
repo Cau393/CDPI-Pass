@@ -40,6 +40,7 @@ import {
   npsCdpiEventResponses,
   npsCdpiApoiandoResponses,
   communicateRecipientModes,
+  type CommunicateRecipientMode,
 } from "@shared/schema";
 import { courtesyEntryUrl } from "./utils/courtesyEntryUrl";
 import { validateEmail } from "./utils/validation";
@@ -102,6 +103,8 @@ import {
   withOrderAccessLinks,
 } from "./utils/accessLinksForOrder";
 import { emailService } from "./services/emailService";
+import { renderCommunicateDraft, renderCommunicateMessage } from "./utils/communicateEmail";
+import { communicateSendError } from "@shared/communicateVariables";
 import { asaasService } from "./services/asaasService";
 import { qrCodeService } from "./services/qrCodeService";
 import { s3Service } from "./services/s3Service";
@@ -1147,6 +1150,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
         }
 
+        const sendError = communicateSendError({
+          modality: event.modality,
+          mode: recipientMode,
+          subject: templateRow?.subject ?? "",
+          body: templateBody,
+        });
+        if (sendError) {
+          return res.status(422).json({ message: sendError });
+        }
+
         const attachmentFile = req.files?.attachment?.[0] ?? null;
         const attachmentData = attachmentFile
           ? JSON.stringify({
@@ -1169,6 +1182,122 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (error) {
         console.error("POST /api/admin/events/:eventId/communicate-send:", error);
         return res.status(500).json({ error: "Erro ao enfileirar comunicados." });
+      }
+    },
+  );
+
+  /** Shared validation for communicate preview / test-send bodies. */
+  function parseCommunicateDraft(
+    raw: unknown,
+  ): { ok: true; subject: string; body: string; mode?: CommunicateRecipientMode } | { ok: false; error: string } {
+    const b = (raw ?? {}) as { subject?: unknown; body?: unknown; mode?: unknown };
+    if (typeof b.body !== "string") return { ok: false, error: "body must be a string" };
+    if (b.body.length > 50_000) return { ok: false, error: "body exceeds maximum length" };
+    const sub = validateEmailSubjectTemplateInput(b.subject ?? "");
+    if (!sub.ok) return { ok: false, error: sub.error };
+    let mode: CommunicateRecipientMode | undefined;
+    if (b.mode !== undefined && b.mode !== null) {
+      const m = communicateRecipientModeSchema.safeParse(b.mode);
+      if (!m.success) return { ok: false, error: "mode inválido" };
+      mode = m.data;
+    }
+    return {
+      ok: true,
+      subject: sub.value ?? "",
+      body: sanitizeCourtesyTemplateHtml(b.body),
+      mode,
+    };
+  }
+
+  app.post(
+    "/api/admin/events/:eventId/communicate-preview",
+    authenticateToken,
+    async (req: any, res) => {
+      try {
+        if (!req.user.isAdmin) {
+          return res.status(403).json({ message: "Acesso negado. Apenas administradores." });
+        }
+        const parsedId = z.string().uuid().safeParse(req.params.eventId);
+        if (!parsedId.success) {
+          return res.status(400).json({ error: "Invalid event id" });
+        }
+        const draft = parseCommunicateDraft(req.body);
+        if (!draft.ok) {
+          return res.status(400).json({ message: draft.error, error: draft.error });
+        }
+        const event = await storage.getEvent(parsedId.data);
+        if (!event) {
+          return res.status(404).json({ message: "Evento não encontrado." });
+        }
+        const rendered = renderCommunicateDraft({
+          event,
+          subject: draft.subject,
+          body: draft.body,
+          recipientName: req.user.name || "Participante",
+        });
+        const warning = communicateSendError({
+          modality: event.modality,
+          mode: draft.mode,
+          subject: draft.subject,
+          body: draft.body,
+        });
+        return res.status(200).json({ subject: rendered.subject, html: rendered.html, warning });
+      } catch (error) {
+        console.error("POST /api/admin/events/:eventId/communicate-preview:", error);
+        return res.status(500).json({ error: "Erro ao gerar a pré-visualização." });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/events/:eventId/communicate-test-send",
+    authenticateToken,
+    async (req: any, res) => {
+      try {
+        if (!req.user.isAdmin) {
+          return res.status(403).json({ message: "Acesso negado. Apenas administradores." });
+        }
+        const parsedId = z.string().uuid().safeParse(req.params.eventId);
+        if (!parsedId.success) {
+          return res.status(400).json({ error: "Invalid event id" });
+        }
+        const draft = parseCommunicateDraft(req.body);
+        if (!draft.ok) {
+          return res.status(400).json({ message: draft.error, error: draft.error });
+        }
+        const event = await storage.getEvent(parsedId.data);
+        if (!event) {
+          return res.status(404).json({ message: "Evento não encontrado." });
+        }
+        if (!draft.body.trim()) {
+          return res.status(422).json({ message: "Escreva a mensagem antes de enviar um teste." });
+        }
+        const sendError = communicateSendError({
+          modality: event.modality,
+          subject: draft.subject,
+          body: draft.body,
+        });
+        if (sendError) {
+          return res.status(422).json({ message: sendError });
+        }
+        const rendered = renderCommunicateMessage({
+          event,
+          subject: draft.subject,
+          body: draft.body,
+          recipientName: req.user.name || "Participante",
+        });
+        const ok = await emailService.sendCommunicateEmail(
+          req.user.email,
+          rendered.messageBoxHtml,
+          rendered.subject,
+        );
+        if (!ok) {
+          return res.status(502).json({ message: "Não foi possível enviar o e-mail de teste." });
+        }
+        return res.status(200).json({ sentTo: req.user.email });
+      } catch (error) {
+        console.error("POST /api/admin/events/:eventId/communicate-test-send:", error);
+        return res.status(500).json({ error: "Erro ao enviar o e-mail de teste." });
       }
     },
   );

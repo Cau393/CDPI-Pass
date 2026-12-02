@@ -32,7 +32,7 @@ const EVENT_ID = "33333333-3333-3333-3333-333333333333";
 vi.mock("wouter", () => ({
   useParams: () => ({ id: EVENT_ID }),
   useLocation: () => [`/admin/events/${EVENT_ID}/edit`, vi.fn()],
-  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+  Link: ({ children, href }: { children: React.ReactNode; href?: string }) => <a href={href}>{children}</a>,
 }));
 
 const toastSpy = vi.hoisted(() => vi.fn());
@@ -223,6 +223,13 @@ describe("AdminEditEventPage — Formulário de inscrição", () => {
     await waitFor(() =>
       expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ description: message })),
     );
+  });
+
+  it("links to the Comunicado screen with the event preselected", async () => {
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "Comunicado" });
+    expect(link).toHaveAttribute("href", `/admin/comunicado/envio-em-massa?evento=${EVENT_ID}`);
   });
 
   it("closes sales without re-sending the form or interest areas", async () => {
