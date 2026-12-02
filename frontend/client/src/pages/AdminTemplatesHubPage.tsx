@@ -3,7 +3,9 @@ import { useSearch } from "wouter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import AdminCourtesyTemplatePage from "@/pages/AdminCourtesyTemplatePage";
 import AdminReminderTemplatePage from "@/pages/AdminReminderTemplatePage";
-import AdminCommunicateTemplatePage from "@/pages/AdminCommunicateTemplatePage";
+import { Link } from "wouter";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 
 export type TemplatesTabKey = "cortesia" | "lembrete" | "comunicado";
 
@@ -54,7 +56,16 @@ export default function AdminTemplatesHubPage() {
           <AdminReminderTemplatePage embeddedInHub />
         </TabsContent>
         <TabsContent value="comunicado" className="mt-0">
-          <AdminCommunicateTemplatePage embeddedInHub />
+          <Card>
+            <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm">
+                O comunicado agora é escrito, visualizado e enviado em uma única tela.
+              </p>
+              <Button asChild>
+                <Link href="/admin/comunicado/envio-em-massa">Abrir Comunicado</Link>
+              </Button>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>

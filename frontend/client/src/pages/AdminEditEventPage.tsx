@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useLocation, useParams } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2, Lock, LockOpen, Save, Trash2 } from "lucide-react";
+import { Loader2, Lock, LockOpen, Megaphone, Save, Trash2 } from "lucide-react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -427,6 +427,13 @@ export default function AdminEditEventPage() {
               </div>
             </CardHeader>
           </Card>
+
+          <Button type="button" variant="outline" size="sm" asChild>
+            <Link href={`/admin/comunicado/envio-em-massa?evento=${event.id}`}>
+              <Megaphone className="mr-2 h-4 w-4" aria-hidden="true" />
+              Comunicado
+            </Link>
+          </Button>
 
           <AlertDialog open={salesDialogOpen} onOpenChange={setSalesDialogOpen}>
             <AlertDialogTrigger asChild>

@@ -1609,7 +1609,12 @@ async getPendingMassSendJobs(limit: number = 5) {
       .where(eq(communicateJobs.id, jobId));
   }
 
-  /** Paid orders only; one entry per distinct e-mail (first row wins). */
+  /**
+   * Paid orders only (free amount-0 orders are paid too); one entry per distinct
+   * e-mail (first row wins). A courtesy order is addressed to the attendee (the
+   * person who holds the ticket), not to the account that redeemed it, so the
+   * attendee's e-mail and name win when present.
+   */
   async listCommunicateParticipantRecipients(
     eventId: string,
   ): Promise<{ email: string; name: string }[]> {
@@ -1617,23 +1622,35 @@ async getPendingMassSendJobs(limit: number = 5) {
       .select({
         email: users.email,
         name: users.name,
+        attendeeEmail: courtesyAttendees.email,
+        attendeeName: courtesyAttendees.name,
       })
       .from(orders)
       .innerJoin(users, eq(orders.userId, users.id))
+      .leftJoin(courtesyAttendees, eq(orders.courtesyAttendeeId, courtesyAttendees.id))
       .where(
         and(eq(orders.eventId, eventId), eq(orders.status, "paid")),
       )
-      .orderBy(asc(users.name));
+      .orderBy(
+        asc(sql`coalesce(nullif(trim(${courtesyAttendees.name}), ''), ${users.name})`),
+        // Tie-break so "first row wins" picks the same name on every run.
+        asc(orders.createdAt),
+        asc(orders.id),
+      );
 
     const seen = new Set<string>();
     const out: { email: string; name: string }[] = [];
     for (const r of rows) {
-      const email = (r.email ?? "").trim();
+      const attendeeEmail = (r.attendeeEmail ?? "").trim();
+      const email = attendeeEmail || (r.email ?? "").trim();
       if (!email) continue;
       const key = email.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ email, name: r.name });
+      const name = attendeeEmail
+        ? (r.attendeeName ?? "").trim() || r.name
+        : r.name;
+      out.push({ email, name });
     }
     return out;
   }

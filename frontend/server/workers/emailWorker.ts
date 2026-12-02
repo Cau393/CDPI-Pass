@@ -4,6 +4,8 @@ import { storage } from '../storage';
 import { parse } from 'csv-parse/sync';
 import { renderTemplate } from '../utils/templateRenderer';
 import { migrateTemplateContactInfo } from '../utils/migrateTemplateContactInfo';
+import { renderCommunicateMessage } from '../utils/communicateEmail';
+import { communicateSendError } from '@shared/communicateVariables';
 import {
   filterEligibleReminderLinks,
   deduplicateReminderLinksByEmail,
@@ -409,44 +411,38 @@ class EmailWorker {
         return;
       }
 
+      const sendError = communicateSendError({
+        modality: event.modality,
+        mode: job.recipientMode,
+        subject: templateSubject,
+        body: templateBody,
+      });
+      if (sendError) {
+        await storage.updateCommunicateJobStatus(job.id, 'failed');
+        console.warn(`Communicate job ${job.id}: refused. ${sendError}`);
+        return;
+      }
+
       const recipients = await storage.resolveCommunicateRecipients(
         job.eventId,
         job.recipientMode,
       );
 
-      const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
-        timeZone: 'America/Sao_Paulo',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      });
-      const eventDate =
-        event.date instanceof Date ? event.date : new Date(event.date as string | number);
-      const formattedDate = Number.isNaN(eventDate.getTime())
-        ? ''
-        : dateFormatter.format(eventDate);
-
       let sent = 0;
       for (const recipient of recipients) {
         const to = recipient.email.trim();
         if (!to) continue;
-        const variables: Record<string, string> = {
-          nome: recipient.name ?? '',
-          evento: event.title,
-          data: formattedDate,
-        };
-        const customMessageBoxHtml = renderTemplate(
-          migrateTemplateContactInfo(templateBody),
-          variables,
-        );
-        const renderedSubject = templateSubject
-          ? renderTemplate(migrateTemplateContactInfo(templateSubject), variables)
-          : null;
+        const rendered = renderCommunicateMessage({
+          event,
+          subject: templateSubject,
+          body: templateBody,
+          recipientName: recipient.name ?? '',
+        });
 
         await emailService.sendCommunicateEmail(
           to,
-          customMessageBoxHtml,
-          renderedSubject,
+          rendered.messageBoxHtml,
+          rendered.subject,
           attachments,
         );
         sent += 1;

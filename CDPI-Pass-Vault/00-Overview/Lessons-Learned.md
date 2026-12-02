@@ -321,6 +321,13 @@ One entry per mistake or wrong assumption that cost time. Each entry: date · sy
 - **Fix:** the dashboard test seeds a random CPF per run (9154fcd).
 - **Prevention:** integration fixtures never use a fixed CPF, e-mail or id: generate them per run (`makeCpf()`, `randomUUID()`). Before adding a fixed value, grep `server/test/integration/` for it — another file may rely on it being absent.
 
+## 2026-12-02 — the Comunicado missed courtesy attendees, and template values could pull in the meeting link
+
+- **Symptom:** while turning the Comunicado into the event reminder, two gaps showed up. (1) "Participantes" joined `orders.user_id → users.email`, but a courtesy ticket's e-mail goes to the attendee (`courtesy_attendees.email`), who is not the redeeming account, so attendees redeemed by someone else never got a Comunicado. (2) The review of the new `{link_acesso}` variable found that `renderTemplate` substituted one variable per regex pass: a name or event title containing `{link_acesso}` was expanded again into the meeting URL, even when the template never used the tag and the send guard passed. Values were also inserted with a string replacement, so `$&`/`$1` in a password expanded.
+- **Root cause:** (1) the audience query addressed the account, not the ticket holder. (2) Substitution re-scanned already substituted text, and the replacement was a string, not a function.
+- **Fix:** the participants query left-joins `courtesy_attendees` and prefers the attendee's e-mail/name. `renderTemplate` substitutes in one pass with a replacer function. Variable values are HTML-escaped for the body; the subject's line breaks are collapsed. Tests: `communicate.integration.test.ts`, `communicateEmail.test.ts`, `templateRenderer.test.ts` (each failed before the fix).
+- **Prevention:** an e-mail audience is the person who holds the ticket: for a courtesy order that is the attendee, never `orders.user_id`. A template renderer substitutes in a single pass with a replacer function and escapes values for the context (HTML body vs plain-text subject); a guard that checks only the raw template is not enough when values can contain tags.
+
 ## 2026-12-02 — Security Scans red on prod: an unused dependency and a CVE published overnight
 
 - **Symptom:** the #33/#34 merge runs (2026-12-01) deployed, but "Security Scans" failed on `react-router` 7.18.3 (CVE-2026-139995, CVE-2026-139996). A fresh trivy database the next day added `ws` 8.21.3 (CVE-2026-140009, memory-exhaustion DoS via automatic pongs), which was not in the CI log.

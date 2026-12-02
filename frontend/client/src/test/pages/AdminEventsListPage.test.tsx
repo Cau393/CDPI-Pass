@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const toastSpy = vi.fn();
 vi.mock("../../hooks/use-toast", () => ({ useToast: () => ({ toast: toastSpy }) }));
 vi.mock("wouter", () => ({
-  Link: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
+  Link: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a>,
 }));
 
 import AdminEventsListPage from "../../pages/AdminEventsListPage";
@@ -65,6 +65,12 @@ describe("AdminEventsListPage — Copiar link menu", () => {
     }
     expect(writeText).toHaveBeenCalledTimes(4);
     expect(toastSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it("links each row to the Comunicado screen with the event preselected", async () => {
+    renderPage();
+    const link = await screen.findByRole("link", { name: "Comunicado do evento" });
+    expect(link).toHaveAttribute("href", `/admin/comunicado/envio-em-massa?evento=${EVENT_ID}`);
   });
 
   it("lists exactly the four tags", async () => {

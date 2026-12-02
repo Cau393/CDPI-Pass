@@ -94,12 +94,14 @@ export default function EventSelector({
           role="combobox"
           aria-expanded={open}
           className={cn(
-            "w-full max-w-xl justify-between font-normal",
+            "w-full min-w-0 max-w-xl justify-between font-normal",
             triggerClassName,
           )}
           disabled={disabled}
         >
-          {selectedEvent ? formatEventLabel(selectedEvent) : placeholder}
+          <span className="truncate">
+            {selectedEvent ? formatEventLabel(selectedEvent) : placeholder}
+          </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
