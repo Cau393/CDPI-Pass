@@ -6,7 +6,7 @@ One entry per mistake or wrong assumption that cost time. Each entry: date · sy
 
 - **Symptom:** registrants of online events never saw a certificate in "Meus certificados" and `POST /api/certificates/generate` answered 400 "não está elegível".
 - **Root cause:** every certificate query required `orders.qr_code_used = true`, which only a door QR scan or an admin manual check-in sets. Online orders never get a QR code, so a rule gated only on `qr_code_used` silently excludes online events. The same condition was also copy-pasted in three queries.
-- **Fix:** one helper, `certificateEligibleOrderOn`, used by the list count, the list rows and generate. An online event is eligible for any `paid` order from 00:00 America/Sao_Paulo of the day after `events.date` (`startOfBrazilDay`); presencial still needs check-in.
+- **Fix:** one helper, `certificateEligibleOrderOn`, used by the list count, the list rows and generate. An online event is eligible for any `paid` order from 00:00 America/Sao_Paulo of the day after `events.date` (`startOfBrazilDay`); presencial still needs check-in. (Superseded 2026-12-02: every event now opens at 21:30 BRT on its day, see `20-Backend/Certificates.md`.)
 - **Prevention:** when a feature rule depends on an artifact one event modality never produces (QR code, check-in), list what the other modality has instead and test both. Keep a repeated eligibility condition in one helper. Test: `certificatesOnline.integration.test.ts`.
 
 ## 2026-11-04 — a stacked PR showed "conflicting" on GitHub while git merged it cleanly (deploy B, #30)

@@ -29,3 +29,18 @@ export function startOfBrazilDay(now: Date): Date {
   const brazilMidnight = Math.floor(brazilWall / DAY_MS) * DAY_MS;
   return new Date(brazilMidnight + BRAZIL_UTC_OFFSET_MS);
 }
+
+/** Certificates open at 21:30 America/Sao_Paulo on the event's day (owner decision 2026-12-02). */
+const CERTIFICATE_RELEASE_MS_AFTER_MIDNIGHT = (21 * 60 + 30) * 60 * 1000;
+
+/**
+ * `events.date < certificateReleaseCutoff(now)` means 21:30 (UTC-3) has passed on the event's
+ * Brazil calendar day. Shifting `now` forward by the time left in a day after 21:30 (2h30)
+ * moves it into the next Brazil day exactly at 21:30, so that day's events fall below the cutoff.
+ * Exact because America/Sao_Paulo is a fixed UTC-3 (no DST).
+ */
+export function certificateReleaseCutoff(now: Date): Date {
+  return startOfBrazilDay(
+    new Date(now.getTime() + DAY_MS - CERTIFICATE_RELEASE_MS_AFTER_MIDNIGHT),
+  );
+}

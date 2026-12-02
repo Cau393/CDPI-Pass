@@ -125,6 +125,6 @@ Event format (presencial vs online, secret meeting URL, confirmation e-mails): [
 
 Eligibility rules, Lambda contract and the full status-code table: [[20-Backend/Certificates]].
 
-Certificate eligibility: presencial events need a checked-in order (`qr_code_used`); online events need a `paid` order (free and courtesy included) and open at 00:00 America/Sao_Paulo of the day after `events.date`. Both `GET /api/users/me/certificates` and `POST /api/certificates/generate` share the helper `certificateEligibleOrderOn`.
+Certificate eligibility: every event opens at 21:30 America/Sao_Paulo on the day of `events.date` (`certificateReleaseCutoff`); then presencial events need a checked-in order (`qr_code_used`) and online events need a `paid` order (free and courtesy included). Both `GET /api/users/me/certificates` and `POST /api/certificates/generate` share the helper `certificateEligibleOrderOn`.
 
 > When routes change, update this note. Exact line numbers drift; grep `app.(get|post|put|patch|delete)` in `server/routes.ts` to re-verify (currently 61 matches).

@@ -51,12 +51,14 @@ Checked in this order (`routes.ts` ~3401). Body is validated first by `generateC
 
 Note on 3: the 409 "Tipo de NPS" branch only fires when the body *matches a schema* but the event's `nps_type` differs. Sending the wrong `npsType` with the wrong answers shape fails earlier at step 0 with 400.
 
-**Who is eligible (step 5, and the GET list).** One helper, `certificateEligibleOrderOn(userId, visibleGuestOrders, onlineCutoff)` in `routes.ts` next to `certificateTemplateReady`, builds the `orders` join condition for the list count, the list rows and the generate check, so the three cannot drift. An order qualifies when it is visible to the user (ADR-017 guest rule) and either:
+**Who is eligible (step 5, and the GET list).** One helper, `certificateEligibleOrderOn(userId, visibleGuestOrders, releaseCutoff)` in `routes.ts` next to `certificateTemplateReady`, builds the `orders` join condition for the list count, the list rows and the generate check, so the three cannot drift. An order qualifies when it is visible to the user (ADR-017 guest rule), **the event's release time has passed**, and either:
 
 - the order was checked in (`qr_code_used = true`), the only path for **presencial** events; or
-- the event is **online** (`events.modality = 'online'`; NULL counts as not online), the order has `status = 'paid'` (paid, free and courtesy orders are all stored as `paid`), and `events.date < onlineCutoff`. `onlineCutoff = startOfBrazilDay(new Date())` (`utils/eventDateTime.ts`, 00:00 UTC-3 of today), computed per request, so the certificate opens at 00:00 America/Sao_Paulo of the day after `events.date`. Online orders never get a QR code, so they can never be checked in; before this rule a gate on `qr_code_used` alone silently excluded every online event.
+- the event is **online** (`events.modality = 'online'`; NULL counts as not online) and the order has `status = 'paid'` (paid, free and courtesy orders are all stored as `paid`). Online orders never get a QR code, so they can never be checked in; before this rule a gate on `qr_code_used` alone silently excluded every online event.
 
-`GET /api/users/me/certificates` applies the same condition (orders × events with a template), left-joined to `certificates` for the existing URL. Paginated, 15 per page. The online rule is keyed to the event **start** day: there is no end-time column, so an online event that starts late and runs past midnight becomes available at 00:00 BRT while it may still be live.
+**Release time (every modality, owner decision 2026-12-02): 21:30 America/Sao_Paulo on the event's day.** The condition is `events.date < releaseCutoff`, with `releaseCutoff = certificateReleaseCutoff(new Date())` (`utils/eventDateTime.ts`), computed per request. That function is `startOfBrazilDay(now + 2h30)`: at 21:30 BRT the shifted instant crosses into the next Brazil day, so that day's events fall below the cutoff. It is exact because America/Sao_Paulo is fixed UTC-3. A presencial attendee checked in at 09:00 therefore sees the certificate at 21:30. (Before 2026-12-02: presencial had no time gate, online opened at 00:00 the next day.)
+
+`GET /api/users/me/certificates` applies the same condition (orders × events with a template), left-joined to `certificates` for the existing URL. Paginated, 15 per page. The release time is keyed to the event **start** day: there is no end-time column, so an event that is still running at 21:30, or one that runs past midnight, opens while it may still be live.
 
 Tests: `server/test/integration/certificatesOnline.integration.test.ts`.
 
