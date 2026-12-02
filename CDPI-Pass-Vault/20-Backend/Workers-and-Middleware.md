@@ -8,8 +8,17 @@ Dedicated process (`server/run-email-worker.ts`, PM2 app `cdpi-pass-email-worker
   - `email_queue` rows (`pending` → send via SendGrid → `sent`/`failed`, attempts++).
   - `mass_send_jobs` (courtesy CSV mass sends): parses `csv_data`, creates courtesy links + queues emails.
   - `reminder_jobs`: finds unredeemed courtesy links (`reminderEligibility.ts`: filter + dedupe by email), renders template (`templateRenderer.ts` with `{nome} {evento} {data} {link}`), queues emails. `{link}` is the event-page entry from `courtesyEntryUrl` (`?cortesia=` or `?promo=`), the same URL as the email button.
-  - `communicate_jobs`: recipients per `recipient_mode` (`participants | participants_and_unredeemed | unredeemed_only`).
+  - `communicate_jobs` (the Comunicado, also the event reminder): recipients per `recipient_mode` (`participants | participants_and_unredeemed | unredeemed_only`). `participants` = every `paid` order (free, paid, courtesy, guest), addressed to the **ticket holder**: a courtesy order goes to `courtesy_attendees.email`, not to the account that redeemed it. See [[#Comunicado (event reminder)]].
 - **Important**: the worker is a separate process. Changing worker code requires restarting `cdpi-pass-email-worker`, not just the server.
+
+### Comunicado (event reminder)
+
+One admin screen, `/admin/comunicado/envio-em-massa?evento=<id>` (opened from the event edit page, the events-list row icon, or the sidebar), holds edit + live preview + test e-mail + send. The Templates hub tab only links to it.
+- **Variables** (`shared/communicateVariables.ts`): `{nome} {evento} {data} {horario} {local} {link_acesso}`. `{data}`/`{horario}` are America/Sao_Paulo. `{local}` = `publicEventLocationLabel` ("Online" or the address). `{link_acesso}` = meeting URL + password (online only).
+- **Rendering** (`server/utils/communicateEmail.ts`): `buildCommunicateVariables` escapes every value for the body (html map) and keeps raw values for the subject (text map). `renderCommunicateMessage`/`renderCommunicateDraft` + `buildCommunicateEmail` are the one pipeline for preview, test-send and the worker, so the preview is the e-mail that goes out.
+- **Guard** (`communicateSendError`): `{link_acesso}` is refused on a presencial event and for any audience other than `participants` (ADR-010: the meeting link only reaches confirmed holders). Checked by preview (warning), test-send and send (422), and again by the worker (job `failed`), because the worker reads the template at processing time.
+- **Routes**: `POST …/communicate-preview` (renders the unsaved, sanitized draft with the admin's name; sends nothing) and `POST …/communicate-test-send` (only to the logged-in admin). Both admin-only, same limits as the template PATCH.
+- `renderTemplate` substitutes in **one pass** with a replacer function: a value is never scanned again (a name or title containing `{link_acesso}` cannot pull in the meeting link), and `$&`/`$1` in a value stay literal. The rendered subject has line breaks collapsed; `{link_acesso}` links only `http(s)` URLs.
 
 ### Email templates stored in the database (not in code)
 
