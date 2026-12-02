@@ -111,11 +111,17 @@ async function createUser(opts: { isAdmin: boolean; name?: string }) {
   return { id, token: jwt.sign({ userId: id }, JWT_SECRET) };
 }
 
-async function counts() {
+/**
+ * Rows a preview could write: only for this admin or this event. Whole-table
+ * counts flaked in CI, because other integration files insert certificates
+ * and NPS responses in parallel (PR #36 run: certs 5 → 6, nps_event 4 → 5).
+ */
+async function counts(userId: string, eventId: string) {
   const { rows } = await pool.query(
-    `SELECT (SELECT count(*)::int FROM certificates) AS certs,
-            (SELECT count(*)::int FROM nps_cdpi_event_responses) AS nps_event,
-            (SELECT count(*)::int FROM nps_cdpi_apoiando_responses) AS nps_apoiando`,
+    `SELECT (SELECT count(*)::int FROM certificates WHERE user_id = $1 OR event_id = $2) AS certs,
+            (SELECT count(*)::int FROM nps_cdpi_event_responses WHERE user_id = $1 OR event_id = $2) AS nps_event,
+            (SELECT count(*)::int FROM nps_cdpi_apoiando_responses WHERE user_id = $1 OR event_id = $2) AS nps_apoiando`,
+    [userId, eventId],
   );
   return rows[0];
 }
@@ -204,7 +210,7 @@ describe.skipIf(!enabled)("admin certificate preview (real route + real DB)", ()
     const admin = await createUser({ isAdmin: true, name: "Maria Admin Silva" });
     const eventId = await createEvent("https://s3.test/t.docx");
     invokeMock.mockResolvedValue("https://s3.test/certificates/x.pdf");
-    const before = await counts();
+    const before = await counts(admin.id, eventId);
     const { rows: userBefore } = await pool.query(`SELECT name, phone, updated_at FROM users WHERE id = $1`, [admin.id]);
 
     const res = await post(PREVIEW, admin.token, { eventId });
@@ -221,7 +227,7 @@ describe.skipIf(!enabled)("admin certificate preview (real route + real DB)", ()
         outputBucket: "test-bucket",
       }),
     );
-    expect(await counts()).toEqual(before);
+    expect(await counts(admin.id, eventId)).toEqual(before);
     const { rows: userAfter } = await pool.query(`SELECT name, phone, updated_at FROM users WHERE id = $1`, [admin.id]);
     expect(userAfter[0]).toEqual(userBefore[0]);
   });
