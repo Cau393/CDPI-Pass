@@ -839,6 +839,11 @@ describe.skipIf(!enabled)("guest checkout (real routes + real DB)", () => {
       expect(order.placed_as_guest).toBe(true);
       // Attended: the certificate routes derive from orders with qr_code_used.
       await pool.query(`UPDATE orders SET qr_code_used = true WHERE id = $1`, [order.id]);
+      // Certificates open at 21:30 BRT on the event day; move the (future) event into the past.
+      await pool.query(`UPDATE events SET date = $2 WHERE id = $1`, [
+        eventId,
+        new Date(Date.now() - 2 * 86400_000).toISOString(),
+      ]);
       const certificateBody = {
         eventId,
         npsType: "cdpi_event",

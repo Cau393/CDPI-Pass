@@ -48,7 +48,7 @@ import { resolveRegisterIdentity, normalizeForeignDocument } from "./utils/regis
 import {
   isUsersEmailUniqueViolation,
 } from "./utils/usersEmailUnique";
-import { parseBrazilEventLocalDateTime, startOfBrazilDay } from "./utils/eventDateTime";
+import { certificateReleaseCutoff, parseBrazilEventLocalDateTime } from "./utils/eventDateTime";
 import { sanitizeCourtesyTemplateHtml } from "./utils/courtesyTemplateSanitize";
 import {
   COURTESY_LIMIT_REACHED,
@@ -4312,27 +4312,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   /**
    * Single source of the certificate eligibility join (list count, list rows and generate).
-   * Presencial: the order was checked in (`qr_code_used`). Online orders never get a QR code,
-   * so an online event qualifies on a paid order (paid, free and courtesy are all 'paid') once
-   * its day has ended in America/Sao_Paulo (`events.date < onlineCutoff`). A NULL modality
-   * can never equal 'online', so it counts as not online.
+   * Every event opens at 21:30 America/Sao_Paulo on its day (`events.date < releaseCutoff`,
+   * see `certificateReleaseCutoff`). Then: presencial needs a checked-in order (`qr_code_used`);
+   * online orders never get a QR code, so an online event qualifies on a paid order (paid, free
+   * and courtesy are all 'paid'). A NULL modality can never equal 'online', so it counts as
+   * not online.
    */
   const certificateEligibleOrderOn = (
     userId: string,
     visibleGuestOrders: SQL,
-    onlineCutoff: Date,
+    releaseCutoff: Date,
   ) =>
     and(
       eq(orders.eventId, events.id),
       eq(orders.userId, userId),
       visibleGuestOrders,
+      lt(events.date, releaseCutoff),
       or(
         eq(orders.qrCodeUsed, true),
-        and(
-          eq(events.modality, "online"),
-          eq(orders.status, "paid"),
-          lt(events.date, onlineCutoff),
-        ),
+        and(eq(events.modality, "online"), eq(orders.status, "paid")),
       ),
     );
 
@@ -4348,7 +4346,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const offset = (page - 1) * pageSize;
       const userId = req.user.id as string;
       const visibleGuestOrders = visibleGuestOrdersFor(req.user);
-      const onlineCutoff = startOfBrazilDay(new Date());
+      const releaseCutoff = certificateReleaseCutoff(new Date());
 
       const [{ c: total }] = await db
         .select({
@@ -4357,7 +4355,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .from(events)
         .innerJoin(
           orders,
-          certificateEligibleOrderOn(userId, visibleGuestOrders, onlineCutoff),
+          certificateEligibleOrderOn(userId, visibleGuestOrders, releaseCutoff),
         )
         .where(certificateTemplateReady);
 
@@ -4372,7 +4370,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .from(events)
         .innerJoin(
           orders,
-          certificateEligibleOrderOn(userId, visibleGuestOrders, onlineCutoff),
+          certificateEligibleOrderOn(userId, visibleGuestOrders, releaseCutoff),
         )
         .leftJoin(
           certificates,
@@ -4457,13 +4455,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Evento sem template de certificado" });
       }
 
-      const onlineCutoff = startOfBrazilDay(new Date());
+      const releaseCutoff = certificateReleaseCutoff(new Date());
       const [eligible] = await db
         .select({ id: events.id })
         .from(events)
         .innerJoin(
           orders,
-          certificateEligibleOrderOn(userId, visibleGuestOrders, onlineCutoff),
+          certificateEligibleOrderOn(userId, visibleGuestOrders, releaseCutoff),
         )
         .where(and(eq(events.id, eventId), certificateTemplateReady))
         .limit(1);
