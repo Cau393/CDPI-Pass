@@ -10,7 +10,27 @@ const Select = SelectPrimitive.Root
 
 const SelectGroup = SelectPrimitive.Group
 
-const SelectValue = SelectPrimitive.Value
+/*
+ * Radix swaps the placeholder and the picked item's text in and out of the trigger's value span, and React
+ * removes the old content with removeChild. Chrome Translate (and some extensions) replace every text node
+ * with <font> elements, so a bare text node there is no longer a child of the span: removeChild threw
+ * NotFoundError and unmounted the whole app (blank page on /perfil, NPS certificate dialog). Text that
+ * Radix moves in or out of the trigger is therefore always wrapped in a <span>: React removes the <span>,
+ * whose parent never changes. Keep both wrappers below (placeholder, SelectItem text).
+ */
+const SelectValue = React.forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Value>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Value>
+>(({ placeholder, children, ...props }, ref) => (
+  <SelectPrimitive.Value
+    ref={ref}
+    placeholder={placeholder === undefined ? undefined : <span>{placeholder}</span>}
+    {...props}
+  >
+    {children === undefined ? undefined : <span>{children}</span>}
+  </SelectPrimitive.Value>
+))
+SelectValue.displayName = SelectPrimitive.Value.displayName
 
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
@@ -129,7 +149,10 @@ const SelectItem = React.forwardRef<
       </SelectPrimitive.ItemIndicator>
     </span>
 
-    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+    {/* The span is what Radix portals into the trigger when this item is picked (see SelectValue). */}
+    <SelectPrimitive.ItemText>
+      <span>{children}</span>
+    </SelectPrimitive.ItemText>
   </SelectPrimitive.Item>
 ))
 SelectItem.displayName = SelectPrimitive.Item.displayName
