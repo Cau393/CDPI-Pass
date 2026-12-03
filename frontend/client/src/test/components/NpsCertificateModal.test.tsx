@@ -82,6 +82,55 @@ describe("NpsCertificateModal", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the app mounted when Chrome Translate has rewritten the Select text (workshopFeeling)", async () => {
+    // Chrome Translate (and similar extensions) replace every text node with <font><font>…</font></font>.
+    // Before the fix, picking an option made React removeChild() the original "Selecione" text node,
+    // which threw NotFoundError and unmounted the whole app (prod: blank page on /perfil).
+    const translateTextNodes = (root: Element) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text;
+        if (node.nodeValue?.trim() && !node.parentElement?.closest("font")) nodes.push(node);
+      }
+      for (const node of nodes) {
+        const outer = document.createElement("font");
+        const inner = document.createElement("font");
+        inner.textContent = node.nodeValue;
+        outer.appendChild(inner);
+        node.parentNode!.replaceChild(outer, node);
+      }
+      return nodes.length;
+    };
+    const user = userEvent.setup({ delay: null });
+
+    render(
+      <NpsCertificateModal
+        event={{ ...baseEvent, npsType: "cdpi_event" }}
+        open
+        onOpenChange={() => {}}
+        onCertificateGenerated={() => {}}
+      />,
+    );
+
+    const trigger = screen.getByRole("combobox", {
+      name: /Como você se sentiu participando do nosso Workshop/i,
+    });
+    expect(trigger).toHaveTextContent("Selecione");
+    expect(translateTextNodes(trigger)).toBeGreaterThan(0);
+
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("listbox")).getByText("Gostei bastante"));
+    expect(trigger).toHaveTextContent("Gostei bastante");
+
+    // Translate also rewrites the value text it sees appear; changing the answer must survive that too.
+    expect(translateTextNodes(trigger)).toBeGreaterThan(0);
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("listbox")).getByText("Foi incrível!"));
+    expect(trigger).toHaveTextContent("Foi incrível!");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it("shows Outro follow-up on Evento de Terceiros organization question", async () => {
     const user = userEvent.setup({ delay: null });
 
